@@ -1,0 +1,310 @@
+---
+Date: 2024-12-23
+Group: 4
+Elememts:
+  António Santos (123434)
+  Bernardo Alho (123431)
+  Gonçalo Henriques (123422)
+  José Alberto (121959)
+  Maria Inês (123393)
+---
+
+
+```{r}
+library(psych) # to provide descriptive statistics 
+library(ggplot2) # to provide graphics
+
+library(lsr)# for Eta 
+library(e1071)# for classification with Naive Bayes 
+
+library(Metrics)
+library(caret)
+
+library(rpart) #for Decision Tree
+# install.packages("rpart.plot")
+library(rpart.plot)
+```
+
+```{r}
+df <- read.csv("churn5.csv")
+df <- df[,-1]
+head(df)
+```
+
+```{r}
+names(df)
+```
+
+
+```{r}
+df <- df[c("MonthlyCharges", "tenure", "TotalCharges", "Dim.1", "Dim.2", "Contract", "Churn")]
+pos <- 6
+```
+
+# Data Preparation
+
+```{r}
+library(fastDummies)
+
+data_dummies <- dummy_cols(df[,-ncol(df)], select_columns = names(df)[pos], remove_selected_columns = T, remove_first_dummy = T)
+
+data_dummies[, 1] <- scales::rescale(data_dummies[, 1], c(0, 1))
+data_dummies[, 2] <- scales::rescale(data_dummies[, 2], c(0, 1))
+data_dummies[, 3] <- scales::rescale(data_dummies[, 3], c(0, 1))
+
+data_dummies[, 4] <- scales::rescale(data_dummies[, 4], c(0, 1))
+data_dummies[, 5] <- scales::rescale(data_dummies[, 5], c(0, 1))
+data_dummies[, 6] <- scales::rescale(data_dummies[, 6], c(0, 1))
+# data_dummies[, 7] <- scales::rescale(data_dummies[, 7], c(0, 1))
+
+data_dummies$Churn <- df$Churn # ifelse(df$Churn == "Yes", 1, 0)
+
+head(data_dummies)
+```
+
+```{r}
+names(data_dummies) <- make.names(names(data_dummies))
+```
+
+```{r}
+set.seed(777)
+ind_train <- sample(nrow(df),.80*nrow(df))
+x_train <- data_dummies[ind_train,-ncol(data_dummies)]
+y_train <- data_dummies[ind_train, ncol(data_dummies)]
+y_train_n <- ifelse(y_train == "Yes", 1, 0)
+str(y_train_n)
+dim(x_train)
+
+x_test <- data_dummies[-ind_train,-ncol(data_dummies)]
+y_test <- data_dummies[-ind_train,ncol(data_dummies)]
+y_test_n <- ifelse(y_test == "Yes", 1, 0)
+str(y_test_n)
+dim(x_test)
+```
+
+# SMOTE ENN application
+
+```{r}
+# install.packages("caret")
+# install.packages("ggplot2")
+# install.packages("dplyr")
+# install.packages("FNN")  # Fast Nearest Neighbors for ENN
+
+library(caret)
+library(ggplot2)
+library(dplyr)
+library(FNN)   # For ENN (Edited Nearest Neighbors)
+```
+
+# MCA
+
+```{r}
+
+```
+
+# SMOTE
+
+```{r}
+# Install the smotefamily package
+# install.packages("DMwR2")
+# install.packages("smotefamily")
+
+library(smotefamily)
+
+set.seed(777) # For reproducibility
+# x_train$SeniorCitizen <- as.numeric(x_train$SeniorCitizen)
+smote_result <- SMOTE(X = x_train, target = y_train, 
+                      K = 5, dup_size = 1)
+
+# Combine the SMOTE result into a new data frame
+churn_smote <- data.frame(smote_result$data)
+names(churn_smote)[ncol(churn_smote)] <- "Churn"
+churn_smote$Churn <- churn_smote$Churn
+
+# Check the distribution of the target variable after SMOTE
+table(churn_smote$Churn)
+```
+
+# ENN
+
+```{r}
+# Function to apply ENN
+apply_ENN <- function(data, k = 3) {
+  # Separate features and target variable
+  X <- data[, -ncol(data)]
+  Y <- data$Churn
+  
+  # Get k-nearest neighbors
+  neighbors <- knn(train = X, test = X, cl = Y, k = k)
+  
+  # Identify correctly classified instances (majority of neighbors agree)
+  to_keep <- which(neighbors == Y)
+  
+  # Keep only correctly classified instances
+  data_cleaned <- data[to_keep, ]
+  
+  return(data_cleaned)
+}
+
+# Apply ENN
+set.seed(123)
+train_enn <- apply_ENN(churn_smote, k = 3)
+
+# Check class distribution after ENN
+table(train_enn$Churn)
+```
+
+```{r}
+x_train <- train_enn[,-ncol(train_enn)]
+y_train <- train_enn$Churn
+y_train_n <- ifelse(y_train == "Yes", 1, 0)
+str(y_train_n)
+```
+
+# Decision Tree Model
+
+```{r}
+# Criar o modelo de árvore de decisão
+tree.model <- rpart(y_train ~ ., data=x_train, method="class", control=rpart.control(cp=0.01))
+
+preds <- predict(tree.model, x_test)
+
+confusionMatrix(table(predicted = ifelse(preds[,2] > 0.5, "Yes", "No"), Actual = y_test))
+
+# Visualizar a árvore
+rpart.plot(tree.model, type=3, extra=104, main="Árvore de Decisão para Churn")
+```
+
+
+# Random Forest Model
+
+
+```{r}
+#install.packages("randomForest")
+
+library(randomForest)
+
+set.seed(777) # para reprodutibilidade
+
+# names(x_train) <- make.names(names(x_train))
+
+# treinar modelo Random Forest
+rf_model <- randomForest(as.factor(y_train) ~ ., data = x_train, ntree = 100, mtry = sqrt(ncol(x_train)), importance = TRUE)
+
+# x_test$SeniorCitizen <- as.numeric(x_test$SeniorCitizen)
+
+# names(x_test) <- make.names(names(x_test))
+# fazer previsões
+predictions <- predict(rf_model, newdata = x_test)
+
+# predictions <- ifelse(predictions >= 0.5, 1, 0)
+
+# Garantir que predictions e y_test tenham os mesmos níveis
+# predictions <- factor(predictions, levels = levels(as.factor(y_test)))
+
+# avaliação do modelo
+conf_matrix <- confusionMatrix(as.factor(predictions), as.factor(y_test))
+
+print(conf_matrix)
+```
+
+
+# Gradient Boosting Model [XGboost]
+
+```{r}
+# install.packages("xgboost")
+
+library(xgboost)
+library(caret)
+library(Matrix)
+```
+
+```{r}
+# 📌 Divide os dados em treino e teste (80% treino, 20% teste)
+set.seed(777)  # Para reprodutibilidade
+
+train <- x_train
+train$Churn <- y_train_n
+# train$Churn <- ifelse(y_train == "Yes", 1, 0)
+
+# 📌 Converte os dados em formato de matriz para o XGBoost
+train_matrix <- xgb.DMatrix(data = as.matrix(train[,-ncol(train)]), label = train$Churn)
+test_matrix  <- xgb.DMatrix(data = as.matrix(x_test), label = y_test_n)
+
+# 📌 Define os parâmetros do modelo XGBoost para classificação binária
+params <- list(
+  objective = "binary:logistic",  # Para classificação binária
+  eval_metric = "logloss",  # Métrica de erro logarítmico
+  eta = 0.3,  # Taxa de aprendizado
+  max_depth = 3,  # Profundidade da árvore
+  subsample = 0.8,  # Amostragem aleatória de observações
+  colsample_bytree = 0.8,  # Amostragem aleatória de variáveis
+  scale_pos_weight = sum(train$Churn == 0) / sum(train$Churn == 1)  # Ajusta o peso da classe minoritária
+)
+
+# 📌 Treina o modelo
+xgb_model <- xgb.train(
+  params = params,
+  data = train_matrix,
+  nrounds = 100,  # Número de iterações
+  watchlist = list(train = train_matrix, test = test_matrix),
+  verbose = 0  # Remove logs de treinamento
+)
+
+# 📌 Faz previsões no conjunto de teste
+preds <- predict(xgb_model, test_matrix)
+preds_class <- ifelse(preds > 0.5, 1, 0)  # Converte probabilidade em classe
+
+# 📌 Avalia a acurácia
+confusionMatrix(table(predictions=preds_class, actual=y_test_n))
+
+# 📌 Importância das variáveis
+importance_matrix <- xgb.importance(model = xgb_model)
+xgb.plot.importance(importance_matrix)
+
+```
+
+```{r}
+# install.packages("pROC")
+library(pROC)
+
+roc_obj <- roc(y_test_n, preds)  # Calcula a curva ROC
+plot(roc_obj, col="blue")      # Plota a curva ROC
+print(roc_obj)                   # Calcula a AUC
+
+```
+
+
+# SVM (aka, Support Vetor Machine)
+
+```{r}
+# 📌 Instala e carrega os pacotes necessários
+# install.packages("e1071")  # Pacote para SVM
+library(e1071)
+```
+
+```{r}
+
+# 📌 Treina o modelo SVM com Kernel RBF
+svm_model <- svm(train$Churn ~ .,  # Variável alvo vs. todas as preditoras
+                 data = train[, -ncol(train)], 
+                 probability = T,
+                 type = "C-classification",  # Classificação
+                 kernel = "radial",  # Kernel RBF
+                 cost = 1,  # Custo da margem do SVM
+                 gamma = 0.1)  # Parâmetro do kernel RBF
+
+# 📌 Faz previsões no conjunto de teste
+preds <- predict(svm_model, x_test, probability = T)
+
+# 📌 Matriz de confusão
+confusionMatrix(table(Predito = preds, Real = y_test_n))
+```
+
+```{r}
+probabilities <- attr(preds, "probabilities")[, 2]
+roc_obj <- roc(y_test_n, probabilities)  # Calcula a curva ROC
+plot(roc_obj, col="blue")      # Plota a curva ROC
+print(roc_obj) 
+```
+

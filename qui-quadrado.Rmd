@@ -1,0 +1,379 @@
+---
+Date: "2025-01-19"
+Group: "4"
+Elememts:
+  "António Santos (123434)"
+  "Bernardo Alho (123431)"
+  "Gonçalo Henriques (123422)"
+  "José Alberto (121959)"
+  "Maria Inês (123393)"
+---
+
+```{r}
+library(foreign)
+```
+
+
+```{r}
+dados <- read.csv("churn4.csv")
+head(dados)
+```
+# Contract, OnlineSecurity, TechSupport, InternetService, PaymentMethod e tenure.
+
+```{r}
+cols <- c('InternetService', 'OnlineSecurity', 'OnlineBackup',
+       'DeviceProtection', 'TechSupport', 'StreamingTV', 'StreamingMovies')
+count <- 0
+print("----------------------------------------------------")
+for(i in 1:length(cols[-length(cols)])) {
+  for(j in 1:length(cols[-length(cols)])){
+    if(i != j) {
+      count = count + 1
+      tab <- table(dados[[cols[i]]], dados[[cols[j]]])
+      print(paste(cols[i],"vs", cols[j]))
+      print(chisq.test(tab))
+      print("----------------------------------------------------")
+    }
+  }
+}
+```
+
+```{r}
+# Instalar pacotes se ainda não tiveres
+# install.packages("FactoMineR")
+# install.packages("factoextra")
+
+# Carregar os pacotes
+library(FactoMineR)
+library(factoextra)
+
+```
+
+```{r}
+mca_result <- MCA(dados[8:14], ncp = 4, graph = FALSE)
+summary(mca_result)
+```
+
+```{r}
+dados <- dados[,-ncol(dados)]
+```
+
+
+```{r}
+colnames(mca_result$ind$coord) <- c("Internet_vs_NoInternet", "FiberOptic_vs_DSL", "OnlineSecurity_Backup", "Precauçao_Funcionamento")
+churn <- dados$Churn
+dados <- dados[,-6]
+dados <- dados[,-c(7:13)]
+dados <- dados[,-ncol(dados)]
+dados <- cbind(dados, mca_result$ind$coord)
+dados$Churn <- churn
+head(dados)
+```
+
+```{r}
+fviz_mca_var(mca_result, repel = TRUE)  # Variáveis
+```
+
+```{r}
+fviz_mca_var(mca_result, axes = c(3, 4), repel = TRUE)
+```
+
+```{r}
+fviz_mca_ind(mca_result, geom = "point", alpha = 0.2)
+```
+
+```{r}
+set.seed(123)  # Para reprodutibilidade
+sample_rows <- sample(1:nrow(dados), size = 500)  # Selecionar 500 indivíduos aleatoriamente
+fviz_mca_ind(mca_result, select.ind = list(name = sample_rows), repel = TRUE)
+```
+
+```{r}
+table(dados$OnlineSecurity)
+```
+
+```{r}
+names(dados)
+```
+
+```{r}
+# names(data_dummies)
+```
+
+
+```{r}
+library(fastDummies)
+
+data_dummies <- dummy_cols(dados[,-ncol(dados)], select_columns = names(dados)[-c(2,5,10:ncol(dados))], remove_selected_columns = T, remove_first_dummy = T)
+
+data_dummies[, 2] <- scales::rescale(data_dummies[, 2], c(0, 1))
+data_dummies[, 3] <- scales::rescale(data_dummies[, 3], c(0, 1))
+data_dummies[, 4] <- scales::rescale(data_dummies[, 4], c(0, 1))
+
+data_dummies[, 5] <- scales::rescale(data_dummies[, 5], c(0, 1))
+data_dummies[, 6] <- scales::rescale(data_dummies[, 6], c(0, 1))
+data_dummies[, 7] <- scales::rescale(data_dummies[, 7], c(0, 1))
+data_dummies[, 8] <- scales::rescale(data_dummies[, 8], c(0, 1))
+
+data_dummies$Churn <- dados$Churn #ifelse(dados$Churn == "Yes", 1, 0)
+
+names(data_dummies) <- make.names(names(data_dummies))
+
+head(data_dummies)
+```
+
+# SMOTE ENN application
+
+```{r}
+# install.packages("caret")
+# install.packages("ggplot2")
+# install.packages("dplyr")
+# install.packages("FNN")  # Fast Nearest Neighbors for ENN
+
+library(caret)
+library(ggplot2)
+library(dplyr)
+library(FNN)   # For ENN (Edited Nearest Neighbors)
+```
+
+
+```{r}
+set.seed(777)
+ind_train <- sample(nrow(dados),.80*nrow(dados))
+x_train <- data_dummies[ind_train,-ncol(data_dummies)]
+y_train <- data_dummies[ind_train, ncol(data_dummies)]
+dim(x_train)
+
+x_test <- data_dummies[-ind_train,-ncol(data_dummies)]
+y_test <- data_dummies[-ind_train,ncol(data_dummies)]
+dim(x_test)
+```
+
+# SMOTE
+
+```{r}
+# Install the smotefamily package
+# install.packages("DMwR2")
+# install.packages("smotefamily")
+
+library(smotefamily)
+
+set.seed(777) # For reproducibility
+# x_train$SeniorCitizen <- as.numeric(x_train$SeniorCitizen)
+smote_result <- SMOTE(X = x_train, target = y_train, 
+                      K = 5, dup_size = 1)
+
+# Combine the SMOTE result into a new data frame
+churn_smote <- data.frame(smote_result$data)
+names(churn_smote)[ncol(churn_smote)] <- "Churn"
+churn_smote$Churn <- churn_smote$Churn
+
+# Check the distribution of the target variable after SMOTE
+table(churn_smote$Churn)
+```
+
+# ENN
+
+```{r}
+# Function to apply ENN
+apply_ENN <- function(data, k = 3) {
+  # Separate features and target variable
+  X <- data[, -ncol(data)]
+  Y <- data$Churn
+  
+  # Get k-nearest neighbors
+  neighbors <- knn(train = X, test = X, cl = Y, k = k)
+  
+  # Identify correctly classified instances (majority of neighbors agree)
+  to_keep <- which(neighbors == Y)
+  
+  # Keep only correctly classified instances
+  data_cleaned <- data[to_keep, ]
+  
+  return(data_cleaned)
+}
+
+# Apply ENN
+set.seed(123)
+train_enn <- apply_ENN(churn_smote, k = 3)
+
+# Check class distribution after ENN
+table(train_enn$Churn)
+```
+
+```{r}
+#install.packages("randomForest")
+
+library(randomForest)
+
+set.seed(777) # para reprodutibilidade
+
+# names(x_train) <- make.names(names(x_train))
+
+x_train <- train_enn[, -ncol(train_enn)]
+y_train <- train_enn$Churn
+
+# table_y_train <- table(dados$Churn)
+table_y_train <- table(y_train)
+# total_samples <- length(dados$Churn)
+total_samples <- length(y_train)
+weights <- total_samples / (length(table_y_train) * table_y_train)
+
+
+
+# treinar modelo Random Forest
+# rf_model <- randomForest(as.factor(dados$Churn) ~ ., data = dados[,-ncol(dados)], ntree = 100, mtry = sqrt(ncol(dados)), importance = TRUE, classwt = weights)
+rf_model <- randomForest(as.factor(y_train) ~ ., data = x_train, ntree = 100, mtry = sqrt(ncol(x_train) + 1), importance = TRUE, classwt = weights)
+
+rf_model
+```
+
+```{r}
+predictions <- predict(rf_model, newdata = x_test)
+
+# predictions <- ifelse(predictions >= 0.5, "Yes", "No")
+
+# Garantir que predictions e y_test tenham os mesmos níveis
+# predictions <- factor(predictions, levels = levels(as.factor(y_test)))
+
+# avaliação do modelo
+conf_matrix <- confusionMatrix(as.factor(predictions), as.factor(y_test))
+
+print(conf_matrix)
+```
+
+
+```{r}
+View(round(rf_model$importance, 4))
+```
+
+```{r}
+par(mar = c(4, 15, 2, 2))  # Aumenta a margem esquerda
+barplot(
+  sort(rf_model$importance[,4], decreasing = F), 
+  main = paste("Importance", colnames(rf_model$importance)[4]), 
+  horiz = TRUE, las = 1, cex.names = 0.8)
+```
+
+```{r}
+# Definir margens maiores para acomodar rótulos longos
+par(mar = c(5, 16, 4, 2))  
+
+# Obter e ordenar a importância das variáveis
+importancia <- sort(rf_model$importance[,3], decreasing = FALSE)
+
+# Definir um gradiente de cores (do mais claro ao mais escuro)
+cores <- colorRampPalette(c("lightblue", "steelblue", "darkblue"))(length(importancia))
+
+# Criar o gráfico de barras horizontal
+bp <- barplot(
+  importancia, 
+  main = paste("Importância das Variáveis -", colnames(rf_model$importance)[3]), 
+  horiz = TRUE, 
+  las = 1, 
+  cex.names = 1, 
+  col = cores,  # Aplicar o gradiente de cores
+  border = "gray30",  # Bordas sutis nas barras
+  xlim = c(0, max(importancia) * 1.2)  # Espaço extra para os rótulos
+)
+
+# Adicionar linhas de grade horizontais
+grid(nx = NA, ny = NULL, col = "gray70", lty = "dotted")
+
+# Adicionar os valores ao lado das barras
+text(importancia, bp, labels = round(importancia, 3), pos = 4, cex = 0.9, col = "black", font = 2)
+
+# Adici
+
+```
+
+```{r}
+library(ggplot2)
+
+# Criar o gráfico com ggplot2
+ggplot(df, aes(x = reorder(Variável, Importância), y = Importância)) +
+  geom_bar(stat = "identity", fill = "steelblue", color = "black") +
+  coord_flip() +  # Inverter o eixo para melhor legibilidade
+  labs(title = "Importância das Variáveis - MeanDecreaseAccuracy",
+       x = "Variável",
+       y = "Importância") +
+  theme_minimal(base_size = 14) +  # Aplicar tema limpo
+  theme(axis.text.y = element_text(size = 12))  # Ajustar tamanho do texto
+```
+
+
+```{r}
+par(mar = c(4, 15, 2, 2))  # Aumenta a margem esquerda
+barplot(
+  sort(rf_model$importance[,2], decreasing = F), 
+  main = paste("Accuracy Importance", colnames(rf_model$importance)[2]), 
+  horiz = TRUE, las = 1, cex.names = 0.8)
+```
+
+```{r}
+par(mar = c(4, 10, 2, 2))  # Aumenta a margem esquerda
+barplot(
+  sort(rf_model$importance[,1], decreasing = F), 
+  main = paste("Accuracy Importance", colnames(rf_model$importance)[1]), 
+  horiz = TRUE, las = 1, cex.names = 0.8)
+```
+
+```{r}
+# install.packages("xgboost")
+
+library(xgboost)
+library(caret)
+library(Matrix)
+```
+
+```{r}
+# 📌 Divide os dados em treino e teste (80% treino, 20% teste)
+set.seed(777)  # Para reprodutibilidade
+
+# train <- train_enn
+# train$Churn <- ifelse(y_train == "Yes", 1, 0)
+
+# 📌 Converte os dados em formato de matriz para o XGBoost
+train_matrix <- xgb.DMatrix(data = as.matrix(x_train), label = ifelse(y_train == "Yes", 1, 0))
+test_matrix  <- xgb.DMatrix(data = as.matrix(x_test), label = ifelse(y_test == "Yes", 1, 0))
+
+# 📌 Define os parâmetros do modelo XGBoost para classificação binária
+params <- list(
+  objective = "binary:logistic",  # Para classificação binária
+  eval_metric = "logloss",  # Métrica de erro logarítmico
+  eta = 0.3,  # Taxa de aprendizado
+  max_depth = 3,  # Profundidade da árvore
+  subsample = 0.8,  # Amostragem aleatória de observações
+  colsample_bytree = 0.8,  # Amostragem aleatória de variáveis
+  scale_pos_weight = sum(y_train == "No") / sum(y_train == "Yes")  # Ajusta o peso da classe minoritária
+)
+
+# 📌 Treina o modelo
+xgb_model <- xgb.train(
+  params = params,
+  data = train_matrix,
+  nrounds = 100,  # Número de iterações
+  watchlist = list(train = train_matrix, test = test_matrix),
+  verbose = 0  # Remove logs de treinamento
+)
+
+# 📌 Faz previsões no conjunto de teste
+preds <- predict(xgb_model, test_matrix)
+preds_class <- ifelse(preds > 0.5, 1, 0)  # Converte probabilidade em classe
+
+# 📌 Avalia a acurácia
+confusionMatrix(table(predictions=preds_class, actual=as.factor(ifelse(y_test == "Yes", 1, 0))))
+
+# 📌 Importância das variáveis
+importance_matrix <- xgb.importance(model = xgb_model)
+xgb.plot.importance(importance_matrix)
+
+```
+
+```{r}
+write.csv(dados, "churn5.csv")
+```
+
+
+
+
